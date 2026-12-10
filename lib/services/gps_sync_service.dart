@@ -26,6 +26,7 @@ class GpsSyncService {
     bool summary = false,
     int? vehicleId,
     int? deviceRegistryId,
+    String? uploadSource,
   }) async {
     final token = await AuthService.getToken();
     if (token == null || token.isEmpty) {
@@ -37,6 +38,7 @@ class GpsSyncService {
         queryParameters: {
           'page': '$page',
           if (summary) 'summary': '1',
+          'upload_source': ?uploadSource,
           if (vehicleId != null) 'vehicle_id': '$vehicleId',
           if (deviceRegistryId != null)
             'device_registry_id': '$deviceRegistryId',
@@ -133,8 +135,9 @@ class GpsSyncService {
         }
         for (final device in rows.whereType<Map>()) {
           if (device['id'] != null) devices['id:${device['id']}'] = device;
-          if (device['device_id'] != null)
+          if (device['device_id'] != null) {
             devices['name:${device['device_id']}'] = device;
+          }
         }
         lastDevicePage = result is Map
             ? (result['last_page'] as num?)?.toInt() ?? 1

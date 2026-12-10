@@ -7,7 +7,6 @@ import '../data/active_vehicles.dart';
 import '../models/tracker_availability.dart';
 import '../services/gps_service.dart';
 import 'app_shell.dart';
-import 'heartbeat_indicator.dart';
 import 'active_trip_eta.dart';
 import 'recorded_trip_route.dart';
 import '../services/hybrid_tracking_service.dart';
@@ -19,6 +18,13 @@ class VehicleTrackingData {
 
   final TrackedVehicle vehicle;
   final GpsLocation location;
+
+  bool get trackerUnreachable =>
+      vehicle.availabilityStatus == TrackerAvailability.unreachable;
+
+  bool get visibleOnMap =>
+      !trackerUnreachable ||
+      location.movementStatus == VehicleMovementStatus.active;
 }
 
 // === Active Vehicles Map ===
@@ -28,12 +34,14 @@ class ActiveVehiclesMap extends StatefulWidget {
     super.key,
     this.initialZoom = 12,
     this.interactive = true,
+    this.mapAction,
     this.loadVehicles = GpsService.getTrackedVehicles,
     this.loadLocation = GpsService.getLatestLocation,
   });
 
   final double initialZoom;
   final bool interactive;
+  final Widget? mapAction;
   final Future<List<TrackedVehicle>> Function() loadVehicles;
   final Future<GpsLocation?> Function(int) loadLocation;
 
@@ -49,7 +57,6 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
   Timer? _refreshTimer;
 
   List<VehicleTrackingData> _trackedVehicles = [];
-  List<TrackedVehicle> _registeredVehicles = [];
   String? _selectedRoute;
   List<ApiRow> _routeLegs = [];
   DateTime? _routeAttempt;
@@ -106,7 +113,6 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
   bool _hasCentered = false;
 
   String? _errorMessage;
-  DateTime? _lastSuccessfulRefresh;
 
   @override
   void initState() {
@@ -177,7 +183,8 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
           );
           // Retain this vehicle's last known position during transient failures.
           for (final previous in _trackedVehicles) {
-            if (previous.vehicle.vehicleId == vehicle.vehicleId) {
+            if (previous.vehicle.vehicleId == vehicle.vehicleId &&
+                previous.vehicle.deviceId == vehicle.deviceId) {
               updatedVehicles.add(
                 VehicleTrackingData(
                   vehicle: vehicle,
@@ -192,19 +199,26 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
 
       if (!mounted) return;
 
+      final selectedRoute = _selectedRoute;
+      final showSelectedRoute =
+          selectedRoute != null &&
+          updatedVehicles.any(
+            (item) => item.visibleOnMap && _routePath(item) == selectedRoute,
+          );
       setState(() {
         _trackedVehicles = updatedVehicles;
-        _registeredVehicles = vehicles;
         _isLoading = false;
         _errorMessage = failures.isEmpty ? null : failures.join('\n');
-        if (failures.isEmpty) _lastSuccessfulRefresh = DateTime.now();
+        if (!showSelectedRoute) {
+          _selectedRoute = null;
+          _routeLegs = [];
+          _routeAttempt = null;
+          _routeFailed = false;
+        }
       });
 
       _centerOnFirstVehicle();
-      if (_selectedRoute != null &&
-          updatedVehicles.any((item) => _routePath(item) == _selectedRoute)) {
-        _refreshRoute();
-      }
+      if (showSelectedRoute) _refreshRoute();
     } catch (error) {
       if (!mounted) return;
 
@@ -216,8 +230,6 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
           _selectedRoute = null;
           _routeLegs = [];
           _routeFailed = false;
-          _registeredVehicles = [];
-          _lastSuccessfulRefresh = null;
           _hasCentered = false;
         }
       });
@@ -229,13 +241,13 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
   // === Center map on the first actual GPS location ===
 
   void _centerOnFirstVehicle() {
-    if (!_mapReady || _hasCentered || _trackedVehicles.isEmpty) {
-      return;
-    }
+    if (!_mapReady || _hasCentered) return;
+    final first = _trackedVehicles
+        .where((item) => item.visibleOnMap)
+        .firstOrNull;
+    if (first == null) return;
 
-    final firstLocation = _trackedVehicles.first.location.position;
-
-    _controller.move(firstLocation, 15);
+    _controller.move(first.location.position, 15);
 
     _hasCentered = true;
   }
@@ -277,17 +289,6 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
 
   // === Format GPS recording time ===
 
-  String _tripStatus(GpsLocation location) {
-    if (!location.tripContextAvailable) return 'Trip assignment unavailable';
-    final trip = location.trip;
-    if (trip == null) return 'No scheduled or active trip';
-    return 'Trip #${trip.id}: ${trip.status}\n'
-        'Scheduled: ${_formatRecordedAt(trip.scheduledDeparture)}'
-        '${trip.departureOverdue ? '\nNot started — 5-minute grace period passed' : ''}'
-        '${trip.actualDeparture == null ? '' : '\nStarted: ${_formatRecordedAt(trip.actualDeparture!)}'}'
-        '${trip.lateMinutes == null ? '' : '\nLate: ${trip.lateMinutes} minute(s)'}';
-  }
-
   String _formatRecordedAt(DateTime recordedAt) {
     final local = recordedAt.toUtc().add(const Duration(hours: 8));
 
@@ -299,59 +300,15 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
         '${twoDigits(local.second)} PHT';
   }
 
-  String _trackingStatus(TrackedVehicle vehicle, GpsLocation? location) {
+  String _trackingStatus(TrackedVehicle vehicle, GpsLocation location) {
     final heartbeat = vehicle.lastHeartbeatReceivedAt;
     final heartbeatTime = heartbeat == null
         ? 'No heartbeat recorded'
         : _formatRecordedAt(heartbeat);
-    final gpsTime = location == null
-        ? 'No GPS recorded'
-        : _formatRecordedAt(location.recordedAt);
+    final gpsTime = _formatRecordedAt(location.recordedAt);
     return 'Last heartbeat: $heartbeatTime · ${vehicle.availabilityStatus.label}\n'
         'Last GPS update: $gpsTime'
-        '${location != null && !location.isRecent ? ' · Last known location' : ''}';
-  }
-
-  void _showTrackerStatus() {
-    final locations = {
-      for (final item in _trackedVehicles)
-        item.vehicle.vehicleId: item.location,
-    };
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Tracker status'),
-        scrollable: true,
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final vehicle in _registeredVehicles)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${vehicle.name} · ${vehicle.plate}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      _trackingStatus(vehicle, locations[vehicle.vehicleId]),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
+        '${location.isRecent && vehicle.availabilityStatus != TrackerAvailability.unreachable ? '' : ' · Last known location'}';
   }
 
   @override
@@ -364,32 +321,11 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
 
   @override
   Widget build(BuildContext context) {
-    final recentCount = _trackedVehicles
-        .where((vehicle) => vehicle.location.isRecent)
-        .length;
-    final onlineCount = _registeredVehicles
-        .where(
-          (vehicle) => vehicle.availabilityStatus == TrackerAvailability.online,
-        )
-        .length;
-    final unstableCount = _registeredVehicles
-        .where(
-          (vehicle) =>
-              vehicle.availabilityStatus == TrackerAvailability.unstable,
-        )
-        .length;
-    final unreachableCount = _registeredVehicles
-        .where(
-          (vehicle) =>
-              vehicle.availabilityStatus == TrackerAvailability.unreachable,
-        )
-        .length;
-    DateTime? latestGps;
+    final visibleVehicles = _trackedVehicles
+        .where((item) => item.visibleOnMap)
+        .toList();
     VehicleTrackingData? selected;
-    for (final item in _trackedVehicles) {
-      if (latestGps == null || item.location.recordedAt.isAfter(latestGps)) {
-        latestGps = item.location.recordedAt;
-      }
+    for (final item in visibleVehicles) {
       if (_selectedRoute != null && _routePath(item) == _selectedRoute) {
         selected = item;
       }
@@ -432,7 +368,7 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
             // === Actual GPS vehicle markers ===
             MarkerLayer(
               markers: [
-                for (final item in _trackedVehicles)
+                for (final item in visibleVehicles)
                   Marker(
                     key: ValueKey('vehicle-marker-${item.vehicle.deviceId}'),
                     point: item.location.position,
@@ -444,16 +380,19 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
                           widget.interactive && _routePath(item) != null
                           ? TooltipTriggerMode.manual
                           : TooltipTriggerMode.tap,
-                      message:
-                          '${item.vehicle.name}\n'
-                          'Plate: ${item.vehicle.plate}\n'
-                          'Device: ${item.vehicle.deviceId}\n'
-                          'Latitude: ${item.location.latitude.toStringAsFixed(6)}\n'
-                          'Longitude: ${item.location.longitude.toStringAsFixed(6)}\n'
-                          'Satellites: ${item.location.satellites ?? 'Unknown'}\n'
-                          '${_trackingStatus(item.vehicle, item.location)}\n'
-                          'GPS freshness: ${item.location.isRecent ? 'Recent GPS' : 'Outdated GPS'}\n'
-                          '${_movementLabel(item)}\n${_tripStatus(item.location)}',
+                      message: [
+                        'Vehicle: ${item.vehicle.name} (${item.vehicle.plate})',
+                        if (item.location.trip?.driverName case final name?)
+                          'Driver: $name'
+                        else
+                          '${item.location.trip == null ? 'Driver' : 'Assigned driver'}: ${item.vehicle.assignedDriverLabel}',
+                        if (item.location.trip case final trip?) ...[
+                          'Origin: ${trip.origin ?? 'Unavailable'}',
+                          'Destination: ${trip.movementDestination ?? trip.destination ?? 'Unavailable'}',
+                        ],
+                        if (item.trackerUnreachable)
+                          'Last known location: ${_formatRecordedAt(item.location.recordedAt)}',
+                      ].join('\n'),
                       child: GestureDetector(
                         onTap: widget.interactive && _routePath(item) != null
                             ? () => _selectRoute(_routePath(item))
@@ -475,8 +414,8 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
 
         if (selected != null && _routeFailed)
           const Positioned(
-            top: 8,
-            left: 8,
+            bottom: 40,
+            right: 12,
             child: Card(
               child: Padding(
                 padding: EdgeInsets.all(8),
@@ -506,20 +445,20 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
                 tooltip: 'Fit all vehicles',
                 icon: Icons.center_focus_strong,
                 onPressed: () {
-                  if (_trackedVehicles.isEmpty || !_mapReady) {
+                  if (visibleVehicles.isEmpty || !_mapReady) {
                     return;
                   }
 
-                  if (_trackedVehicles.length == 1) {
+                  if (visibleVehicles.length == 1) {
                     _controller.move(
-                      _trackedVehicles.first.location.position,
+                      visibleVehicles.first.location.position,
                       15,
                     );
                   } else {
                     _controller.fitCamera(
                       CameraFit.bounds(
                         bounds: LatLngBounds.fromPoints(
-                          _trackedVehicles
+                          visibleVehicles
                               .map((item) => item.location.position)
                               .toList(),
                         ),
@@ -534,114 +473,19 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
           ),
         ),
 
-        // === Live tracking status ===
-        Positioned(
-          top: 12,
-          left: 12,
-          right: 64,
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x22000000),
-                    blurRadius: 6,
-                    offset: Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 9,
-                    height: 9,
-                    decoration: BoxDecoration(
-                      color: _errorMessage != null
-                          ? Colors.red
-                          : recentCount > 0
-                          ? Colors.green
-                          : Colors.orange,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _isLoading
-                              ? 'Loading GPS...'
-                              : _errorMessage != null
-                              ? 'GPS refresh failed'
-                              : '$recentCount recent GPS / '
-                                    '${_registeredVehicles.length} registered',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.navy,
-                          ),
-                        ),
-                        if (latestGps != null)
-                          Text(
-                            'Latest GPS: ${_formatRecordedAt(latestGps)}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppColors.mutedDark,
-                            ),
-                          ),
-                        Wrap(
-                          spacing: 9,
-                          runSpacing: 4,
-                          children: [
-                            _heartbeatCount(
-                              TrackerAvailability.online,
-                              onlineCount,
-                            ),
-                            _heartbeatCount(
-                              TrackerAvailability.unstable,
-                              unstableCount,
-                            ),
-                            _heartbeatCount(
-                              TrackerAvailability.unreachable,
-                              unreachableCount,
-                            ),
-                          ],
-                        ),
-                        if (_lastSuccessfulRefresh != null)
-                          Text(
-                            'Last successful refresh: ${_formatRecordedAt(_lastSuccessfulRefresh!)}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppColors.mutedDark,
-                            ),
-                          ),
-                        if (widget.interactive &&
-                            _registeredVehicles.isNotEmpty)
-                          TextButton(
-                            onPressed: _showTrackerStatus,
-                            child: const Text('Tracker status'),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+        if (widget.mapAction case final action?)
+          Positioned(
+            top: 12,
+            left: 12,
+            right: 64,
+            child: Align(alignment: Alignment.topLeft, child: action),
           ),
-        ),
 
         // === Initial loading indicator ===
         if (_isLoading) const Center(child: CircularProgressIndicator()),
 
         // === GPS error or empty state ===
-        if (!_isLoading && (_errorMessage != null || _trackedVehicles.isEmpty))
+        if (!_isLoading && (_errorMessage != null || visibleVehicles.isEmpty))
           Positioned(
             bottom: 12,
             left: 12,
@@ -667,7 +511,10 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _errorMessage ?? 'No GPS locations available yet.',
+                      _errorMessage ??
+                          (_trackedVehicles.isEmpty
+                              ? 'No GPS locations available yet.'
+                              : 'No online vehicles or active trips to display.'),
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppColors.navy,
@@ -751,26 +598,6 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
     );
   }
 }
-
-Widget _heartbeatCount(TrackerAvailability status, int count) {
-  return Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      HeartbeatIndicator(status: status, compact: true, iconSize: 9),
-      const SizedBox(width: 4),
-      Text(
-        '$count',
-        style: const TextStyle(
-          fontSize: 11,
-          color: AppColors.mutedDark,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    ],
-  );
-}
-
-// === Vehicle marker ===
 
 class TrackerVehicleMarker extends StatefulWidget {
   const TrackerVehicleMarker({

@@ -91,6 +91,63 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('web driver login opens the dashboard directly', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(const MyApp());
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField).first,
+          'driver@example.test',
+        );
+        await tester.enterText(
+          find.byType(TextField).last,
+          'Fixture-password123!',
+        );
+        final login = find.widgetWithText(ElevatedButton, 'Log in');
+        await tester.ensureVisible(login);
+        await tester.tap(login);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 700));
+        await tester.pumpAndSettle();
+        expect(find.text('My Trips'), findsOneWidget);
+        expect(find.byTooltip('Offline Trips'), findsNothing);
+        expect(find.text('Unlock offline trips'), findsNothing);
+        AppNotification.dismiss();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+      () => MockClient((request) async {
+        if (request.url.path.endsWith('/login')) {
+          return http.Response(
+            '{"token":"driver-fixture","role":"driver","name":"Driver Fixture"}',
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/user')) {
+          return http.Response(
+            '{"role":"driver","name":"Driver Fixture","email":"driver@example.test"}',
+            200,
+          );
+        }
+        return http.Response('{"data":[],"unread_count":0}', 200);
+      }),
+    );
+  });
+  testWidgets('wide login fits in a short desktop viewport', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1158, 584);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+    await tester.pumpAndSettle();
+
+    final login = find.widgetWithText(ElevatedButton, 'Log in');
+    expect(login.hitTestable(), findsOneWidget);
+    expect(find.text('Unlock offline trips'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   for (final role in ['admin', 'driver']) {
     testWidgets('$role returns to Login when reset revokes session', (
       tester,

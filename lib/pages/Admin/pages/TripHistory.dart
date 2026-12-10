@@ -450,75 +450,72 @@ class _TripHistoryContentState extends State<_TripHistoryContent> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        RefreshIndicator(
-          onRefresh: () => _loadTrips(),
-          child: AdminPageScaffold(
-            title: 'Trip History',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => DefaultTabController(
+    length: 2,
+    child: AdminPageScaffold(
+      title: 'Trip History',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const GlassCard(
+            padding: EdgeInsets.symmetric(horizontal: 8),
+            borderRadius: 0,
+            child: AdminTabBar(
+              tabs: [
+                Tab(text: 'Completed Trips'),
+                Tab(text: 'Unknown Trips'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Expanded(
+            child: TabBarView(
               children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (_) => const UnknownTravels(),
-                    ),
-                    icon: const Icon(Icons.route_outlined),
-                    label: const Text('Unknown Travels'),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Completed Trips',
-                              style: AppTypography.bodyStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.navy,
-                              ),
-                            ),
-                            Text(
-                              _searchController.text.isEmpty
-                                  ? '$_totalRecords records'
-                                  : '${_filteredTrips.length} of $_totalRecords records',
-                              style: AppTypography.bodyStyle(
-                                fontSize: 13,
-                                color: AppColors.mutedDark,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        _buildSearchBar(),
-                        const SizedBox(height: 16),
-                        _table(),
-                        if (_lastPage > 1) ...[
-                          const SizedBox(height: 16),
-                          _buildPaginationControls(),
-                        ],
-                      ],
-                    ),
-                  ),
+                _completedTrips(),
+                const SingleChildScrollView(
+                  key: PageStorageKey('unknown-trip-history'),
+                  child: UnknownTravels(),
                 ),
               ],
             ),
           ),
-        ),
-      ],
-    );
-  }
+        ],
+      ),
+    ),
+  );
+
+  Widget _completedTrips() => RefreshIndicator(
+    onRefresh: _loadTrips,
+    child: SingleChildScrollView(
+      key: const PageStorageKey('completed-trip-history'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: Text(
+              _searchController.text.isEmpty
+                  ? '$_totalRecords records'
+                  : '${_filteredTrips.length} of $_totalRecords records',
+              style: AppTypography.bodyStyle(
+                fontSize: 13,
+                color: AppColors.mutedDark,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _buildSearchBar(),
+          const SizedBox(height: 16),
+          _table(),
+          if (_lastPage > 1) ...[
+            const SizedBox(height: 16),
+            _buildPaginationControls(),
+          ],
+        ],
+      ),
+    ),
+  );
 
   Widget _buildPaginationControls() {
     return GlassCard(

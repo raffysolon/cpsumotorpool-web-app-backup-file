@@ -43,6 +43,22 @@ class TripService {
     return await _parseResponse(response) as Map<String, dynamic>;
   }
 
+  static Future<Map<String, dynamic>> getMyRecordedRoute(int tripId) async {
+    final headers = await _headers();
+    final response = await ApiReads.get(
+      ApiConfig.apiUri('my-trips/$tripId/recorded-route'),
+      headers: headers,
+    );
+    if (headers['Authorization'] != 'Bearer ${await AuthService.getToken()}') {
+      throw Exception('The signed-in account changed.');
+    }
+    final result = await _parseResponse(response);
+    if (result is! Map<String, dynamic> || result['legs'] is! List) {
+      throw const FormatException('Invalid recorded route response.');
+    }
+    return result;
+  }
+
   static Future<Map<String, String>> _headers() async {
     final token = await AuthService.getToken();
     if (token == null || token.isEmpty) {

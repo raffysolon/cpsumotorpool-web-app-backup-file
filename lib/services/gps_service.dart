@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:cpsumotorpooladmin/pages/services/auth_service.dart';
 import 'package:cpsumotorpooladmin/services/device_service.dart';
 import 'api_config.dart';
+import 'coordinator_assignment_service.dart';
 
 DateTime? _parseUtcTimestamp(Object? value) {
   if (value is! String || value.trim().isEmpty) return null;
@@ -150,6 +151,9 @@ class GpsTrip {
     required this.status,
     required this.scheduledDeparture,
     this.destination,
+    this.origin,
+    this.driverName,
+    this.movementDestination,
     this.activeMovementNo,
     this.actualDeparture,
     this.lateMinutes,
@@ -160,6 +164,9 @@ class GpsTrip {
   final String status;
   final DateTime scheduledDeparture;
   final String? destination;
+  final String? origin;
+  final String? driverName;
+  final String? movementDestination;
   final int? activeMovementNo;
   final DateTime? actualDeparture;
   final int? lateMinutes;
@@ -170,6 +177,9 @@ class GpsTrip {
     status: json['status'].toString(),
     scheduledDeparture: DateTime.parse(json['scheduled_departure'].toString()),
     destination: json['destination'] as String?,
+    origin: json['origin'] as String?,
+    driverName: json['driver_name'] as String?,
+    movementDestination: json['movement_destination'] as String?,
     activeMovementNo: (json['active_movement_no'] as num?)?.toInt(),
     actualDeparture: json['actual_departure_at'] == null
         ? null
@@ -186,6 +196,8 @@ class TrackedVehicle {
     required this.deviceId,
     required this.plate,
     required this.name,
+    this.assignedDriverName,
+    this.driverAssignmentKnown = true,
     this.availabilityStatus = TrackerAvailability.unreachable,
     this.lastHeartbeatReceivedAt,
   });
@@ -194,8 +206,14 @@ class TrackedVehicle {
   final String deviceId;
   final String plate;
   final String name;
+  final String? assignedDriverName;
+  final bool driverAssignmentKnown;
   final TrackerAvailability availabilityStatus;
   final DateTime? lastHeartbeatReceivedAt;
+
+  String get assignedDriverLabel =>
+      assignedDriverName ??
+      (driverAssignmentKnown ? 'Unassigned' : 'Unavailable');
 
   factory TrackedVehicle.fromJson(Map<String, dynamic> json) {
     return TrackedVehicle(
@@ -203,6 +221,8 @@ class TrackedVehicle {
       deviceId: json['device_id'].toString(),
       plate: json['vehicle_plate']?.toString() ?? 'Unknown plate',
       name: json['vehicle_name']?.toString() ?? 'Unknown vehicle',
+      assignedDriverName: json['assigned_driver_name']?.toString(),
+      driverAssignmentKnown: json.containsKey('assigned_driver_name'),
       availabilityStatus: TrackerAvailability.fromApi(json),
       lastHeartbeatReceivedAt: _parseUtcTimestamp(
         json['last_heartbeat_received_at'],
@@ -309,7 +329,7 @@ class GpsService {
   static Future<List<TrackedVehicle>> _fetchTrackedVehicles(
     int generation,
   ) async {
-    final vehicles = <int, TrackedVehicle>{};
+    final devices = <int, Map<String, dynamic>>{};
 
     int page = 1;
     int lastPage = 1;
@@ -341,10 +361,9 @@ class GpsService {
             continue;
           }
 
-          final vehicle = TrackedVehicle.fromJson(item);
-
           // Avoid duplicate vehicle markers.
-          vehicles.putIfAbsent(vehicle.vehicleId, () => vehicle);
+          final vehicleId = (item['vehicle_id'] as num).toInt();
+          devices.putIfAbsent(vehicleId, () => item);
         }
 
         lastPage = (response['last_page'] as num?)?.toInt() ?? 1;
@@ -352,14 +371,31 @@ class GpsService {
         page++;
       } while (page <= lastPage);
 
-      _cachedVehicles = vehicles.values.toList();
+      // Older device registry responses omit the driver assignment field.
+      final missingAssignments = devices.entries
+          .where((entry) => !entry.value.containsKey('assigned_driver_name'))
+          .toList();
+      if (missingAssignments.isNotEmpty) {
+        final names = await _loadAssignmentNames();
+        await _checkSession(generation);
+        if (names != null) {
+          for (final entry in missingAssignments) {
+            devices[entry.key] = {
+              ...entry.value,
+              'assigned_driver_name': names[entry.key]?.join(', '),
+            };
+          }
+        }
+      }
+
+      _cachedVehicles = devices.values.map(TrackedVehicle.fromJson).toList();
 
       _lastRegistryRefresh = DateTime.now();
 
       // Remove cached locations for unregistered vehicles.
-      _cachedLocations.removeWhere((id, _) => !vehicles.containsKey(id));
+      _cachedLocations.removeWhere((id, _) => !devices.containsKey(id));
 
-      _lastLocationRefresh.removeWhere((id, _) => !vehicles.containsKey(id));
+      _lastLocationRefresh.removeWhere((id, _) => !devices.containsKey(id));
 
       return _cachedVehicles!;
     } catch (error) {
@@ -372,6 +408,30 @@ class GpsService {
         );
       }
       rethrow;
+    }
+  }
+
+  static Future<Map<int, Set<String>>?> _loadAssignmentNames() async {
+    try {
+      final response = await CoordinatorAssignmentService.getAssignments()
+          .timeout(const Duration(seconds: 5));
+      final rows = response is Map ? response['data'] : response;
+      if (rows is! List) return null;
+      final names = <int, Set<String>>{};
+      for (final row in rows.whereType<Map>()) {
+        final vehicle = row['vehicle'];
+        final id = row['vehicle_id'] ?? (vehicle is Map ? vehicle['id'] : null);
+        final vehicleId = int.tryParse('$id');
+        final driver = row['driver'];
+        final name = driver is Map ? driver['name']?.toString().trim() : null;
+        if (vehicleId != null && name != null && name.isNotEmpty) {
+          names.putIfAbsent(vehicleId, () => {}).add(name);
+        }
+      }
+      return names;
+    } on Exception {
+      // A failed lookup does not remove the vehicle's GPS marker.
+      return null;
     }
   }
 

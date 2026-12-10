@@ -148,24 +148,32 @@ class InterruptionDetails extends StatelessWidget {
 }
 
 class RecordedTripRoute extends StatefulWidget {
-  const RecordedTripRoute({super.key, required this.tripId});
+  const RecordedTripRoute({
+    super.key,
+    required this.tripId,
+    this.loadRoute = TripService.getRecordedRoute,
+  });
+
   final int tripId;
+  final Future<ApiRow> Function(int tripId) loadRoute;
 
   @override
   State<RecordedTripRoute> createState() => _RecordedTripRouteState();
 }
 
 class _RecordedTripRouteState extends State<RecordedTripRoute> {
-  late Future<ApiRow> _route = TripService.getRecordedRoute(widget.tripId);
+  late Future<ApiRow> _route = widget.loadRoute(widget.tripId);
 
-  void _refresh() =>
-      setState(() => _route = TripService.getRecordedRoute(widget.tripId));
+  void _refresh() => setState(() {
+    _route = widget.loadRoute(widget.tripId);
+  });
 
   @override
   void didUpdateWidget(covariant RecordedTripRoute oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.tripId != widget.tripId) {
-      _route = TripService.getRecordedRoute(widget.tripId);
+    if (oldWidget.tripId != widget.tripId ||
+        oldWidget.loadRoute != widget.loadRoute) {
+      _route = widget.loadRoute(widget.tripId);
     }
   }
 
@@ -178,7 +186,8 @@ class _RecordedTripRouteState extends State<RecordedTripRoute> {
         if (snapshot.connectionState != ConnectionState.done)
           const LinearProgressIndicator(),
         if (snapshot.hasError) const Text('Unable to load the recorded route.'),
-        if (snapshot.hasData && !snapshot.hasError)
+        if (snapshot.connectionState == ConnectionState.done &&
+            snapshot.hasData)
           RecordedRouteMap(legs: apiRows(snapshot.data?['legs'])),
         TextButton(
           onPressed: _refresh,

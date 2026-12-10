@@ -26,6 +26,74 @@ class _TestFontManifest implements AssetManifest {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('shows LoRa uploads before a transfer session exists', (
+    tester,
+  ) async {
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(const MaterialApp(home: SyncLogs()));
+        await tester.pumpAndSettle();
+        expect(find.text('No synchronization sessions found.'), findsOneWidget);
+        expect(find.textContaining('Recovered via LoRa'), findsNothing);
+        await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('LTE + LoRa').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Saved GPS Uploads'));
+        await tester.pump();
+        expect(
+          tester
+              .widget<TabBar>(find.byType(TabBar))
+              .controller!
+              .indexIsChanging,
+          isTrue,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('No synchronization sessions found.'), findsNothing);
+        expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+        expect(find.text('Campus Van · TEST-1'), findsOneWidget);
+        expect(find.textContaining('Recovered via LoRa'), findsOneWidget);
+        expect(find.textContaining('Receiving data'), findsOneWidget);
+        expect(find.textContaining('Assigned Driver'), findsOneWidget);
+        await tester.tap(find.text('Sync Sessions'));
+        await tester.pumpAndSettle();
+        expect(find.text('LTE + LoRa'), findsOneWidget);
+        expect(find.text('No synchronization sessions found.'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      },
+      () => MockClient((request) async {
+        final endpoint = request.url.pathSegments.last;
+        final body = switch (endpoint) {
+          'devices' =>
+            '{"data":[{"id":9,"device_id":"TRACKER","vehicle_id":7}]}',
+          'vehicles' =>
+            '{"data":[{"id":7,"name":"Campus Van","plate_no":"TEST-1"}]}',
+          'coordinator-assignments' =>
+            '[{"vehicle_id":7,"campus_name":"San Carlos","driver":{"name":"Assigned Driver"}}]',
+          'sync-logs' => jsonEncode({
+            'data': [
+              {
+                'id': 42,
+                'vehicle_id': 7,
+                'device_registry_id': 9,
+                'upload_source': 'recovered_lora',
+              },
+            ],
+            'transfers': [
+              if (request.url.queryParameters['upload_source'] == null)
+                {
+                  'device_registry_id': 9,
+                  'state': 'receiving',
+                  'pending_count': 3,
+                },
+            ],
+          }),
+          _ => '{"data":[],"last_page":1}',
+        };
+        return http.Response(body, 200);
+      }),
+    );
+  });
   test(
     'reassigned tracker uses current assignment and retains capture vehicle',
     () async {

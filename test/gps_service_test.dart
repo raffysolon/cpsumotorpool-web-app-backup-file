@@ -184,6 +184,60 @@ void main() {
     }
   });
 
+  test(
+    'matches older device registry entries to their vehicle assignment',
+    () async {
+      var assignmentRequests = 0;
+      await http.runWithClient(
+        () async {
+          final vehicles = await GpsService.getTrackedVehicles();
+          expect(vehicles[0].assignedDriverLabel, 'Fixture Driver');
+          expect(vehicles[1].assignedDriverLabel, 'Unassigned');
+          expect(vehicles[2].assignedDriverLabel, 'Driver From Registry');
+          await GpsService.getTrackedVehicles();
+          expect(assignmentRequests, 1);
+        },
+        () => MockClient((request) async {
+          expect(request.headers['Authorization'], 'Bearer test-session');
+          if (request.url.path.endsWith('/coordinator-assignments')) {
+            assignmentRequests++;
+            return http.Response(
+              '{"data":[{"vehicle":{"id":"7"},"driver":{"name":"Fixture Driver"}},{"vehicle_id":9,"driver":{"name":"Different Driver"}}]}',
+              200,
+            );
+          }
+          expect(request.url.path, '/api/devices');
+          return http.Response(
+            '{"data":[{"vehicle_id":7,"device_id":"TRACKER-7"},{"vehicle_id":8,"device_id":"TRACKER-8"},{"vehicle_id":9,"device_id":"TRACKER-9","assigned_driver_name":"Driver From Registry"}],"last_page":1}',
+            200,
+          );
+        }),
+      );
+    },
+  );
+
+  test(
+    'failed assignment lookup keeps the tracker with an unavailable driver',
+    () async {
+      await http.runWithClient(
+        () async {
+          final vehicles = await GpsService.getTrackedVehicles();
+          expect(vehicles.single.vehicleId, 7);
+          expect(vehicles.single.assignedDriverLabel, 'Unavailable');
+        },
+        () => MockClient((request) async {
+          if (request.url.path.endsWith('/coordinator-assignments')) {
+            return http.Response('{}', 503);
+          }
+          return http.Response(
+            '{"data":[{"vehicle_id":7,"device_id":"TRACKER-7"}],"last_page":1}',
+            200,
+          );
+        }),
+      );
+    },
+  );
+
   test('rejects another vehicle and denied access', () async {
     for (final status in [200, 401, 403]) {
       GpsService.clearCache();

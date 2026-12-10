@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:cpsumotorpooladmin/services/api_config.dart';
 import 'package:cpsumotorpooladmin/widgets/recorded_trip_route.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -6,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:cpsumotorpooladmin/services/gps_service.dart';
+import 'package:cpsumotorpooladmin/models/tracker_availability.dart';
 import 'package:cpsumotorpooladmin/services/api_reads.dart';
 import 'package:cpsumotorpooladmin/widgets/active_vehicles_map.dart';
 import 'package:flutter/material.dart';
@@ -18,12 +20,15 @@ const vehicles = [
     deviceId: 'VEHICLE-01',
     plate: 'ABC 1234',
     name: 'Hiace',
+    assignedDriverName: 'Assigned Driver',
+    availabilityStatus: TrackerAvailability.online,
   ),
   TrackedVehicle(
     vehicleId: 8,
     deviceId: 'VEHICLE-02',
     plate: 'XYZ 5678',
     name: 'Bus',
+    availabilityStatus: TrackerAvailability.online,
   ),
 ];
 
@@ -38,7 +43,7 @@ GpsLocation location(int id, {double latitude = 10.589795}) => GpsLocation(
 
 void main() {
   testWidgets(
-    'unreachable tracker shows last known unauthorized movement and its GPS route',
+    'connected tracker can show recorded unauthorized movement and its GPS route',
     (tester) async {
       FlutterSecureStorage.setMockInitialValues({
         '${ApiConfig.storageNamespace}:auth_token': 'test-only',
@@ -51,7 +56,7 @@ void main() {
         'recorded_at': '2026-12-04T01:00:00Z',
         'trip': null,
         'movement_status': 'unauthorized',
-        'movement': {'id': 12, 'fresh': true},
+        'movement': {'id': 12, 'fresh': false},
       });
       await http.runWithClient(
         () async {
@@ -67,7 +72,7 @@ void main() {
           );
           await tester.pump();
           await tester.tap(find.byIcon(Icons.local_shipping_rounded));
-          await tester.pumpAndSettle();
+          await tester.pump();
           expect(
             find.text('Last known movement: Unauthorized movement'),
             findsOneWidget,
@@ -92,6 +97,92 @@ void main() {
     },
   );
 
+  testWidgets('offline vehicles stay visible only during an active trip', (
+    tester,
+  ) async {
+    var availability = TrackerAvailability.online;
+    String? status;
+    var hasApiFix = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ActiveVehiclesMap(
+            loadVehicles: () async => [
+              TrackedVehicle(
+                vehicleId: 7,
+                deviceId: 'VEHICLE-01',
+                plate: 'ABC 1234',
+                name: 'Hiace',
+                availabilityStatus: availability,
+              ),
+            ],
+            loadLocation: (_) async => hasApiFix
+                ? GpsLocation(
+                    id: 1,
+                    vehicleId: 7,
+                    latitude: 10.589795,
+                    longitude: 123.476213,
+                    recordedAt: DateTime.utc(2026, 11, 18, 1),
+                    trip: status == null
+                        ? null
+                        : GpsTrip(
+                            id: 42,
+                            status: status!,
+                            scheduledDeparture: DateTime.utc(2026, 11, 18),
+                          ),
+                  )
+                : null,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final marker = find.byIcon(Icons.local_shipping_rounded);
+    expect(marker, findsOneWidget);
+
+    Future<void> refresh() async {
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+    }
+
+    availability = TrackerAvailability.unreachable;
+    await refresh();
+    expect(marker, findsNothing);
+
+    status = 'scheduled';
+    await refresh();
+    expect(marker, findsNothing);
+
+    status = 'active';
+    await refresh();
+    expect(marker, findsOneWidget);
+    final markers = tester
+        .widget<MarkerLayer>(find.byType(MarkerLayer))
+        .markers;
+    expect(markers.single.point.latitude, 10.589795);
+    final tooltip = tester.widget<Tooltip>(
+      find.ancestor(of: marker, matching: find.byType(Tooltip)),
+    );
+    expect(
+      tooltip.message,
+      contains('Last known location: 2026-11-18 09:00:00 PHT'),
+    );
+
+    hasApiFix = false;
+    await refresh();
+    expect(marker, findsOneWidget);
+
+    hasApiFix = true;
+    status = null;
+    await refresh();
+    expect(marker, findsNothing);
+
+    availability = TrackerAvailability.online;
+    await refresh();
+    expect(marker, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final state in [
     'unassigned',
     'scheduled',
@@ -109,6 +200,9 @@ void main() {
             : null,
         'late_minutes': state == 'active' ? 12 : null,
         'departure_overdue': state == 'scheduled',
+        'driver_name': 'Fixture Driver',
+        'origin': 'San Carlos',
+        'destination': 'Kabankalan',
       };
       final gps = GpsLocation.fromJson({
         'id': 1,
@@ -140,31 +234,30 @@ void main() {
           matching: find.byType(Tooltip),
         ),
       );
-      if (state == 'active') {
-        expect(tooltip.message, contains('Late: 12 minute(s)'));
+      expect(tooltip.message, contains('Vehicle: Hiace (ABC 1234)'));
+      if (state == 'active' || state == 'scheduled') {
+        expect(tooltip.message, contains('Driver: Fixture Driver'));
+        expect(tooltip.message, contains('Origin: San Carlos'));
+        expect(tooltip.message, contains('Destination: Kabankalan'));
+      } else {
+        expect(
+          tooltip.message,
+          'Vehicle: Hiace (ABC 1234)\nDriver: Assigned Driver',
+        );
       }
-      if (state == 'scheduled') {
-        expect(tooltip.message, contains('5-minute grace period passed'));
-      }
-      if (state == 'legacy') {
-        expect(tooltip.message, contains('Trip assignment unavailable'));
-      }
-      if (state == 'unassigned') {
-        expect(tooltip.message, contains('No scheduled or active trip'));
-      }
-      expect(
-        tooltip.message,
-        contains(state == 'stale' ? 'Outdated GPS' : 'Recent GPS'),
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
+      await mouse.moveTo(
+        tester.getCenter(find.byIcon(Icons.local_shipping_rounded)),
       );
-      expect(
-        tooltip.message,
-        contains('Last heartbeat: No heartbeat recorded'),
-      );
-      expect(tooltip.message, contains('Last GPS update:'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text(tooltip.message!), findsOneWidget);
+      await mouse.removePointer();
       await tester.pumpWidget(const SizedBox());
     });
   }
-  testWidgets('tracker status shows a heartbeat without a GPS fix', (
+  testWidgets('map keeps its page action without a tracker status button', (
     tester,
   ) async {
     final vehicle = TrackedVehicle.fromJson({
@@ -179,6 +272,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: ActiveVehiclesMap(
+            mapAction: const Text('Saved destinations'),
             loadVehicles: () async => [vehicle],
             loadLocation: (_) async => null,
           ),
@@ -186,16 +280,9 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('Tracker status'));
-    await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Last heartbeat: 2026-11-28 09:02:03 PHT · Online'),
-      findsOneWidget,
-    );
-    expect(
-      find.textContaining('Last GPS update: No GPS recorded'),
-      findsOneWidget,
-    );
+    expect(find.byTooltip('Tracker status'), findsNothing);
+    expect(find.byIcon(Icons.sensors), findsNothing);
+    expect(find.text('Saved destinations'), findsOneWidget);
     expect(find.byIcon(Icons.local_shipping_rounded), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
@@ -223,7 +310,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.textContaining('1 recent GPS / 1 registered'), findsOneWidget);
+    expect(find.textContaining('1 recent GPS / 1 registered'), findsNothing);
     limited = true;
     now = now.add(const Duration(seconds: 61));
     await tester.pump(const Duration(seconds: 5));
@@ -237,7 +324,7 @@ void main() {
       find.byWidgetPredicate(
         (widget) =>
             widget is Tooltip &&
-            (widget.message?.contains('GPS freshness: Outdated GPS') ?? false),
+            (widget.message?.contains('Vehicle:') ?? false),
       ),
       findsOneWidget,
     );
@@ -337,12 +424,12 @@ void main() {
       return (tester.widget<Container>(pin).decoration! as BoxDecoration).color;
     }
 
-    expect(find.textContaining('1 recent GPS / 1 registered'), findsOneWidget);
+    expect(find.textContaining('1 recent GPS / 1 registered'), findsNothing);
     expect(markerColor(), const Color(0xFF9CA3AF));
     stale = true;
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
-    expect(find.textContaining('0 recent GPS / 1 registered'), findsOneWidget);
+    expect(find.textContaining('0 recent GPS / 1 registered'), findsNothing);
     expect(markerColor(), const Color(0xFF9CA3AF));
     await tester.pumpWidget(const SizedBox());
   });
@@ -375,7 +462,7 @@ void main() {
   });
 
   testWidgets(
-    'shows GPS date/time, updates healthy vehicles and retains failed ones',
+    'updates healthy vehicles and retains failed ones without a status overlay',
     (tester) async {
       tester.view.physicalSize = const Size(320, 600);
       tester.view.devicePixelRatio = 1;
@@ -397,8 +484,8 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('Latest GPS: 2026-11-18 01:41:01 PHT'), findsOneWidget);
-      expect(find.textContaining('Last successful refresh:'), findsOneWidget);
+      expect(find.textContaining('Latest GPS:'), findsNothing);
+      expect(find.textContaining('Last successful refresh:'), findsNothing);
       expect(
         tester.widget<MarkerLayer>(find.byType(MarkerLayer)).markers,
         hasLength(2),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_shell.dart' show AppColors;
+
 /// Consistent spacing for admin pages and dialogs.
 class AdminSpacing {
   static double gutter(BuildContext context) =>
@@ -7,6 +9,25 @@ class AdminSpacing {
 
   static EdgeInsets page(BuildContext context) =>
       EdgeInsets.all(gutter(context));
+}
+
+class AdminTabBar extends StatelessWidget {
+  const AdminTabBar({super.key, required this.tabs, this.controller});
+
+  final List<Tab> tabs;
+  final TabController? controller;
+
+  @override
+  Widget build(BuildContext context) => TabBar(
+    controller: controller,
+    isScrollable: true,
+    tabAlignment: TabAlignment.start,
+    labelColor: AppColors.primaryDark,
+    unselectedLabelColor: AppColors.mutedDark,
+    indicatorColor: AppColors.primary,
+    indicatorWeight: 3,
+    tabs: tabs,
+  );
 }
 
 /// Keeps actions beside a heading on desktop and below it on small screens.

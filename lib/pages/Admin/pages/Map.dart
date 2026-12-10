@@ -1,4 +1,3 @@
-import '../../../widgets/recorded_trip_route.dart';
 // ignore_for_file: file_names
 import 'package:flutter/material.dart';
 import 'package:cpsumotorpooladmin/widgets/active_vehicles_map.dart';
@@ -24,31 +23,23 @@ class MapPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const PageHeader(
-                      title: 'Map',
-                      subtitle:
-                          'Vehicle locations, GPS freshness, and tracker heartbeat status',
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton.icon(
-                        onPressed: () => showDialog<void>(
-                          context: context,
-                          builder: (_) => const SavedDestinationsDialog(),
-                        ),
-                        icon: const Icon(Icons.add_location_alt_outlined),
-                        label: const Text('Saved destinations'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const RouteColorLegend(),
+                    const PageHeader(title: 'Map'),
                     Expanded(
                       child: GlassCard(
                         padding: const EdgeInsets.all(8),
                         borderRadius: 16,
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(10),
-                          child: const ActiveVehiclesMap(initialZoom: 12),
+                          child: ActiveVehiclesMap(
+                            mapAction: FilledButton.tonalIcon(
+                              onPressed: () => showDialog<void>(
+                                context: context,
+                                builder: (_) => const SavedDestinationsDialog(),
+                              ),
+                              icon: const Icon(Icons.add_location_alt_outlined),
+                              label: const Text('Saved destinations'),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -83,14 +74,7 @@ class MapPage extends StatelessWidget {
                         ),
                         _MapLegend(
                           color: Colors.red,
-                          label: 'Tracker unreachable',
-                        ),
-                        Text(
-                          'Refresh every 5 seconds',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppColors.mutedDark,
-                          ),
+                          label: 'Offline during trip · last known location',
                         ),
                       ],
                     ),

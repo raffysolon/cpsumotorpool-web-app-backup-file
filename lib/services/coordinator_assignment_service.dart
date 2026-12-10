@@ -1,10 +1,17 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:cpsumotorpooladmin/pages/services/auth_service.dart';
 import 'api_config.dart';
+import 'api_reads.dart';
 
 class CoordinatorAssignmentService {
   static String get baseUrl => ApiConfig.apiBaseUrl;
+  static final _revision = ValueNotifier<int>(0);
+  static Future<http.Response>? _assignmentRead;
+  static Future<void>? _priorRead;
+
+  static ValueListenable<int> get changes => _revision;
 
   static Future<Map<String, String>> _headers() async {
     final token = await AuthService.getToken();
@@ -30,13 +37,40 @@ class CoordinatorAssignmentService {
     );
   }
 
-  static Future<dynamic> getAssignments() async {
-    final response = await http.get(
+  static Future<dynamic> getAssignments({bool afterChanges = false}) async {
+    final priorRead = _priorRead;
+    if (afterChanges && priorRead != null) await priorRead;
+    final request = ApiReads.get(
       ApiConfig.apiUri('coordinator-assignments'),
       headers: await _headers(),
     );
+    _assignmentRead = request;
+    try {
+      return _parseResponse(await request);
+    } finally {
+      if (identical(_assignmentRead, request)) _assignmentRead = null;
+    }
+  }
 
-    return _parseResponse(response);
+  static void invalidateAssignments() {
+    // A refresh after a write must not join a read that started before it.
+    final pending = _assignmentRead;
+    if (pending != null) {
+      late final Future<void> barrier;
+      barrier = pending
+          .then<void>((_) {}, onError: (Object _, StackTrace _) {})
+          .whenComplete(() {
+            if (identical(_priorRead, barrier)) _priorRead = null;
+          });
+      _priorRead = barrier;
+    }
+    _revision.value++;
+  }
+
+  static Future<dynamic> _completeChange(http.Response response) async {
+    final result = await _parseResponse(response);
+    invalidateAssignments();
+    return result;
   }
 
   static Future<dynamic> createAssignment({
@@ -56,7 +90,7 @@ class CoordinatorAssignmentService {
       }),
     );
 
-    return _parseResponse(response);
+    return _completeChange(response);
   }
 
   static Future<dynamic> updateAssignment(
@@ -77,7 +111,7 @@ class CoordinatorAssignmentService {
       }),
     );
 
-    return _parseResponse(response);
+    return _completeChange(response);
   }
 
   static Future<dynamic> deleteAssignment(int id) async {
@@ -86,6 +120,6 @@ class CoordinatorAssignmentService {
       headers: await _headers(),
     );
 
-    return _parseResponse(response);
+    return _completeChange(response);
   }
 }

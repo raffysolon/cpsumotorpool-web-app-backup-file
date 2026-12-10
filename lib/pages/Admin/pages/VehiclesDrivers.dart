@@ -3,6 +3,7 @@
 import 'package:cpsumotorpooladmin/widgets/app_notification.dart';
 import 'package:flutter/material.dart';
 import 'package:cpsumotorpooladmin/widgets/admin_layout.dart';
+import 'package:cpsumotorpooladmin/services/coordinator_assignment_service.dart';
 import 'package:cpsumotorpooladmin/services/driver_service.dart';
 import 'package:cpsumotorpooladmin/services/vehicle_service.dart';
 import 'package:cpsumotorpooladmin/widgets/app_shell.dart';
@@ -18,8 +19,9 @@ class VehiclesDriversPage extends StatefulWidget {
 }
 
 class _VehiclesDriversState extends State<VehiclesDriversPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final TabController _tabController;
+  late Future<_AssignmentIndex> _assignments;
 
   final _vehicles = <_VehicleData>[];
   final _drivers = <_DriverData>[];
@@ -42,15 +44,43 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(_onTabChanged);
+    WidgetsBinding.instance.addObserver(this);
+    CoordinatorAssignmentService.changes.addListener(_refreshAssignments);
+    _assignments = _loadAssignments();
     _loadData();
   }
 
   @override
   void dispose() {
+    CoordinatorAssignmentService.changes.removeListener(_refreshAssignments);
+    WidgetsBinding.instance.removeObserver(this);
     _tabController
       ..removeListener(_onTabChanged)
       ..dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        ModalRoute.isCurrentOf(context) != false) {
+      _refreshAssignments();
+    }
+  }
+
+  Future<_AssignmentIndex> _loadAssignments() async {
+    final response = await CoordinatorAssignmentService.getAssignments(
+      afterChanges: true,
+    );
+    return _AssignmentIndex.fromResponse(response);
+  }
+
+  void _refreshAssignments() {
+    if (!mounted) return;
+    final request = _loadAssignments();
+    setState(() {
+      _assignments = request;
+    });
   }
 
   Future<void> _loadData() async {
@@ -131,7 +161,6 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
             _stringValue(record['name']),
             _stringValue(record['email']),
             _stringValue(record['contact_number'] ?? record['contactNumber']),
-            _stringValue(record['status'], fallback: 'Active'),
             _stringValue(record['license_number'] ?? record['licenseNumber']),
           );
         })
@@ -149,7 +178,6 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
             _stringValue(
               record['plate_no'] ?? record['plate'] ?? record['plateNo'],
             ),
-            _stringValue(record['status'], fallback: 'Available'),
           );
         })
         .where((vehicle) => vehicle.id > 0)
@@ -186,9 +214,15 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
           _buildTopBar(),
           _buildTabs(),
           Expanded(
-            child: TabBarView(
-              controller: _tabController,
-              children: [_buildVehiclesTab(), _buildDriversTab()],
+            child: FutureBuilder<_AssignmentIndex>(
+              future: _assignments,
+              builder: (context, assignments) => TabBarView(
+                controller: _tabController,
+                children: [
+                  _buildVehiclesTab(assignments),
+                  _buildDriversTab(assignments),
+                ],
+              ),
             ),
           ),
         ],
@@ -212,14 +246,8 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
       padding: EdgeInsets.symmetric(horizontal: AdminSpacing.gutter(context)),
       borderRadius: 0,
       child: AdminToolbar(
-        title: TabBar(
+        title: AdminTabBar(
           controller: _tabController,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          labelColor: AppColors.primaryDark,
-          unselectedLabelColor: AppColors.mutedDark,
-          indicatorColor: AppColors.primary,
-          indicatorWeight: 3,
           tabs: const [
             Tab(text: 'Vehicles'),
             Tab(text: 'Drivers'),
@@ -245,14 +273,14 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     );
   }
 
-  Widget _buildVehiclesTab() {
+  Widget _buildVehiclesTab(AsyncSnapshot<_AssignmentIndex> assignments) {
     return _buildTabContent(
       title: 'Fleet vehicles',
       subtitle: 'Manage the vehicles available to the motorpool.',
       recordCount: _vehicleTotalRecords,
       child: Column(
         children: [
-          _isLoading ? _loadingIndicator() : _buildVehicleTable(),
+          _isLoading ? _loadingIndicator() : _buildVehicleTable(assignments),
           if (_vehicleLastPage > 1) ...[
             const SizedBox(height: 16),
             _buildPaginationControls(
@@ -267,14 +295,14 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     );
   }
 
-  Widget _buildDriversTab() {
+  Widget _buildDriversTab(AsyncSnapshot<_AssignmentIndex> assignments) {
     return _buildTabContent(
       title: 'Registered drivers',
       subtitle: 'Manage driver accounts and licensing information.',
       recordCount: _driverTotalRecords,
       child: Column(
         children: [
-          _isLoading ? _loadingIndicator() : _buildDriverTable(),
+          _isLoading ? _loadingIndicator() : _buildDriverTable(assignments),
           if (_driverLastPage > 1) ...[
             const SizedBox(height: 16),
             _buildPaginationControls(
@@ -377,32 +405,36 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     );
   }
 
-  Widget _buildVehicleTable() {
+  Widget _buildVehicleTable(AsyncSnapshot<_AssignmentIndex> assignments) {
     return _buildTable(
-      minWidth: 700,
+      minWidth: 820,
       headers: const [
         'VEHICLE NAME / MODEL',
         'PLATE NUMBER',
-        'STATUS',
+        'ASSIGNMENT',
         'ACTIONS',
       ],
       rows: [
-        for (var i = 0; i < _vehicles.length; i++)
-          _buildVehicleRow(i, _vehicles[i]),
+        for (final vehicle in _vehicles) _buildVehicleRow(vehicle, assignments),
       ],
-      flexes: const [6, 4, 3, 2],
+      flexes: const [5, 3, 6, 2],
     );
   }
 
-  Widget _buildDriverTable() {
+  Widget _buildDriverTable(AsyncSnapshot<_AssignmentIndex> assignments) {
     return _buildTable(
-      minWidth: 900,
-      headers: const ['NAME', 'EMAIL', 'CONTACT NUMBER', 'STATUS', 'ACTIONS'],
-      rows: [
-        for (var i = 0; i < _drivers.length; i++)
-          _buildDriverRow(i, _drivers[i]),
+      minWidth: 1000,
+      headers: const [
+        'NAME',
+        'EMAIL',
+        'CONTACT NUMBER',
+        'ASSIGNMENT',
+        'ACTIONS',
       ],
-      flexes: const [4, 6, 4, 3, 2],
+      rows: [
+        for (final driver in _drivers) _buildDriverRow(driver, assignments),
+      ],
+      flexes: const [4, 5, 3, 6, 2],
     );
   }
 
@@ -458,12 +490,22 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     );
   }
 
-  Widget _buildVehicleRow(int index, _VehicleData vehicle) {
+  Widget _buildVehicleRow(
+    _VehicleData vehicle,
+    AsyncSnapshot<_AssignmentIndex> assignments,
+  ) {
     return _dataRow(
       children: [
-        Expanded(flex: 6, child: _primaryText(vehicle.name)),
-        Expanded(flex: 4, child: _bodyText(vehicle.plate)),
-        Expanded(flex: 3, child: _statusBadge(vehicle.status)),
+        Expanded(flex: 5, child: _primaryText(vehicle.name)),
+        Expanded(flex: 3, child: _bodyText(vehicle.plate)),
+        Expanded(
+          flex: 6,
+          child: _AssignmentCell(
+            loading: assignments.connectionState != ConnectionState.done,
+            entries: assignments.data?.byVehicle[vehicle.id],
+            unavailable: assignments.hasError,
+          ),
+        ),
         Expanded(
           flex: 2,
           child: _actions(
@@ -475,13 +517,23 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     );
   }
 
-  Widget _buildDriverRow(int index, _DriverData driver) {
+  Widget _buildDriverRow(
+    _DriverData driver,
+    AsyncSnapshot<_AssignmentIndex> assignments,
+  ) {
     return _dataRow(
       children: [
         Expanded(flex: 4, child: _primaryText(driver.name)),
-        Expanded(flex: 6, child: _bodyText(driver.email)),
-        Expanded(flex: 4, child: _bodyText(driver.contactNumber)),
-        Expanded(flex: 3, child: _statusBadge(driver.status)),
+        Expanded(flex: 5, child: _bodyText(driver.email)),
+        Expanded(flex: 3, child: _bodyText(driver.contactNumber)),
+        Expanded(
+          flex: 6,
+          child: _AssignmentCell(
+            loading: assignments.connectionState != ConnectionState.done,
+            entries: assignments.data?.byDriver[driver.id],
+            unavailable: assignments.hasError,
+          ),
+        ),
         Expanded(
           flex: 2,
           child: _actions(
@@ -515,28 +567,6 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     overflow: TextOverflow.ellipsis,
     style: const TextStyle(fontSize: 13, color: AppColors.navy),
   );
-
-  Widget _statusBadge(String status) {
-    final active = status == 'Active' || status == 'Available';
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: active ? const Color(0xFFDCFCE7) : const Color(0xFFF3F4F6),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(
-          status,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: active ? const Color(0xFF16A34A) : const Color(0xFF6B7280),
-          ),
-        ),
-      ),
-    );
-  }
 
   Widget _actions({
     required VoidCallback onEdit,
@@ -609,6 +639,7 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
               name: name,
               plateNo: plate,
             );
+            CoordinatorAssignmentService.invalidateAssignments();
           }
           if (!mounted) return;
           await _loadData();
@@ -669,20 +700,6 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
               _detailRow('Email', driver.email),
               _detailRow('Contact Number', driver.contactNumber),
               _detailRow('License Number', driver.licenseNumber),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Status',
-                      style: TextStyle(
-                        color: AppColors.mutedDark,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  _statusBadge(driver.status),
-                ],
-              ),
             ],
           ),
         ),
@@ -858,6 +875,7 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
                             licenseNumber: license,
                             password: password.trim().isEmpty ? null : password,
                           );
+                          CoordinatorAssignmentService.invalidateAssignments();
                         }
                         await _loadData();
                         if (!dialogContext.mounted) return;
@@ -1039,6 +1057,7 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     if (!confirmed || !mounted) return;
     try {
       await VehicleService.deleteVehicle(vehicle.id);
+      CoordinatorAssignmentService.invalidateAssignments();
       await _loadData();
     } catch (error) {
       if (mounted) {
@@ -1058,6 +1077,7 @@ class _VehiclesDriversState extends State<VehiclesDriversPage>
     if (!confirmed || !mounted) return;
     try {
       await DriverService.deleteDriver(driver.id);
+      CoordinatorAssignmentService.invalidateAssignments();
       await _loadData();
     } catch (error) {
       if (mounted) {
@@ -1208,12 +1228,137 @@ class _VehicleDialogState extends State<_VehicleDialog> {
   }
 }
 
+typedef _AssignmentDetails = ({String counterpart, String campusCoordinator});
+
+class _AssignmentIndex {
+  final byVehicle = <int, Set<_AssignmentDetails>>{};
+  final byDriver = <int, Set<_AssignmentDetails>>{};
+
+  _AssignmentIndex.fromResponse(Object? response) {
+    final records = response is Map ? response['data'] : response;
+    if (records is! List) {
+      throw const FormatException('Invalid assignment response.');
+    }
+    for (final record in records) {
+      if (record is! Map) {
+        throw const FormatException('Invalid assignment record.');
+      }
+      final driver = record['driver'] is Map ? record['driver'] as Map : null;
+      final vehicle = record['vehicle'] is Map
+          ? record['vehicle'] as Map
+          : null;
+      final driverId = int.tryParse('${record['driver_id'] ?? driver?['id']}');
+      final vehicleId = int.tryParse(
+        '${record['vehicle_id'] ?? vehicle?['id']}',
+      );
+      final campus = _text(record['campus_name'] ?? record['campus']);
+      final coordinator = _text(record['coordinator_name']);
+      final campusCoordinator = [
+        if (campus.isNotEmpty) campus,
+        if (coordinator.isNotEmpty) coordinator,
+      ].join(' · ');
+
+      if (vehicleId != null) {
+        final driverName = _text(driver?['name'] ?? record['driver_name']);
+        byVehicle.putIfAbsent(vehicleId, () => {}).add((
+          counterpart: driverName.isNotEmpty
+              ? driverName
+              : driverId == null
+              ? 'No driver assigned'
+              : 'Driver name unavailable',
+          campusCoordinator: campusCoordinator,
+        ));
+      }
+      if (driverId != null) {
+        final vehicleName = _text(vehicle?['name'] ?? record['vehicle_name']);
+        final plate = _text(vehicle?['plate_no'] ?? record['plate_no']);
+        final vehicleLabel = [
+          if (vehicleName.isNotEmpty) vehicleName,
+          if (plate.isNotEmpty) plate,
+        ].join(' · ');
+        byDriver.putIfAbsent(driverId, () => {}).add((
+          counterpart: vehicleLabel.isNotEmpty
+              ? vehicleLabel
+              : vehicleId == null
+              ? 'No vehicle assigned'
+              : 'Vehicle details unavailable',
+          campusCoordinator: campusCoordinator,
+        ));
+      }
+    }
+  }
+
+  static String _text(Object? value) => value?.toString().trim() ?? '';
+}
+
+class _AssignmentCell extends StatelessWidget {
+  const _AssignmentCell({
+    required this.loading,
+    required this.entries,
+    required this.unavailable,
+  });
+
+  final bool loading;
+  final Set<_AssignmentDetails>? entries;
+  final bool unavailable;
+
+  @override
+  Widget build(BuildContext context) {
+    const secondaryStyle = TextStyle(fontSize: 12, color: AppColors.mutedDark);
+    if (loading) return const Text('Loading…', style: secondaryStyle);
+    if (unavailable) {
+      return const Tooltip(
+        message: 'Assignment information could not be loaded.',
+        child: Text('Unavailable', style: secondaryStyle),
+      );
+    }
+
+    final details = entries ?? const <_AssignmentDetails>{};
+    final assigned = details.isNotEmpty;
+    final accent = assigned ? AppColors.primaryDark : AppColors.mutedDark;
+    return Padding(
+      padding: const EdgeInsets.only(right: 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: .10),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              child: Text(
+                assigned ? 'Assigned' : 'Unassigned',
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          for (final detail in details) ...[
+            const SizedBox(height: 5),
+            Text(
+              detail.counterpart,
+              style: const TextStyle(fontSize: 13, color: AppColors.navy),
+            ),
+            if (detail.campusCoordinator.isNotEmpty)
+              Text(detail.campusCoordinator, style: secondaryStyle),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _VehicleData {
-  _VehicleData(this.id, this.name, this.plate, this.status);
+  _VehicleData(this.id, this.name, this.plate);
   final int id;
   String name;
   String plate;
-  String status;
 }
 
 class _DriverData {
@@ -1222,13 +1367,11 @@ class _DriverData {
     this.name,
     this.email,
     this.contactNumber,
-    this.status,
     this.licenseNumber,
   );
   final int id;
   String name;
   String email;
   String contactNumber;
-  String status;
   String licenseNumber;
 }
