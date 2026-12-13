@@ -215,6 +215,11 @@ class _DeviceRegistryPageState extends State<DeviceRegistryPage> {
                     });
                   },
                 ),
+                const SizedBox(height: 8),
+                const Text(
+                  'For a replacement, use a new device ID and keep the old '
+                  'registration.',
+                ),
               ],
             ),
           ),
@@ -276,132 +281,49 @@ class _DeviceRegistryPageState extends State<DeviceRegistryPage> {
   }
 
   Future<void> _showEditDialog(_DeviceData device) async {
-    int? selectedVehicleId = device.vehicleId;
-
-    await showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          scrollable: true,
-          title: Text('Edit Device: ${device.deviceId}'),
-          content: SizedBox(
-            width: 400,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Reassign to Vehicle',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<int>(
-                  isExpanded: true,
-                  value: selectedVehicleId,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    hintText: 'Select vehicle',
-                  ),
-                  items: _vehicles.map((vehicle) {
-                    return DropdownMenuItem<int>(
-                      value: vehicle.id,
-                      child: Text('${vehicle.plateNo} - ${vehicle.name}'),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    setDialogState(() {
-                      selectedVehicleId = value;
-                    });
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                if (selectedVehicleId == null) {
-                  AppNotification.showMessage(
-                    'Please select a vehicle',
-                    isError: true,
-                  );
-                  return;
-                }
-
-                try {
-                  final vehicle = _vehicles.firstWhere(
-                    (v) => v.id == selectedVehicleId,
-                  );
-                  await DeviceService.updateDevice(
-                    device.deviceId,
-                    vehicleId: selectedVehicleId!,
-                    vehiclePlate: vehicle.plateNo,
-                  );
-                  if (context.mounted) {
-                    Navigator.pop(context);
-                    AppNotification.showMessage(
-                      'Device updated successfully',
-                      isSuccess: true,
-                    );
-                    _loadData();
-                  }
-                } catch (e) {
-                  if (context.mounted) {
-                    AppNotification.showMessage(
-                      'Failed to update: $e',
-                      isError: true,
-                    );
-                  }
-                }
-              },
-              child: const Text('Update'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _deleteDevice(_DeviceData device) async {
-    final confirm = await showDialog<bool>(
+    final vehicle = [device.vehiclePlate, device.vehicleName]
+        .whereType<String>()
+        .where((label) => label.trim().isNotEmpty)
+        .join(' - ');
+    await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: const Text('Confirm Delete'),
+        title: Text('Edit Device: ${device.deviceId}'),
         content: Text(
-          'Are you sure you want to unregister device "${device.deviceId}"?',
+          'Assigned vehicle: ${vehicle.isEmpty ? '#${device.vehicleId}' : vehicle}\n\n'
+          'Tracker reassignment is disabled until vehicle assignment history '
+          'is available. A tracker can still have GPS records on its microSD card.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
           ),
         ],
       ),
     );
+  }
 
-    if (confirm == true) {
-      try {
-        await DeviceService.deleteDevice(device.deviceId);
-        if (mounted) {
-          AppNotification.showMessage('Device unregistered', isSuccess: true);
-          _loadData();
-        }
-      } catch (e) {
-        if (mounted) {
-          AppNotification.showMessage('Failed to delete: $e', isError: true);
-        }
-      }
-    }
+  Future<void> _showRemovalDialog(_DeviceData device) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Tracker removal unavailable'),
+        content: Text(
+          'Keep the registration for "${device.deviceId}" to preserve its '
+          'GPS history and identity. For a replacement, use Register Device '
+          'with a new device ID.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -658,7 +580,7 @@ class _DeviceRegistryPageState extends State<DeviceRegistryPage> {
                   label: const Text('Edit'),
                 ),
                 TextButton.icon(
-                  onPressed: () => _deleteDevice(device),
+                  onPressed: () => _showRemovalDialog(device),
                   icon: const Icon(Icons.delete, size: 18, color: Colors.red),
                   label: const Text(
                     'Delete',
@@ -763,7 +685,7 @@ class _DeviceRegistryPageState extends State<DeviceRegistryPage> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.delete, size: 20, color: Colors.red),
-                  onPressed: () => _deleteDevice(device),
+                  onPressed: () => _showRemovalDialog(device),
                   tooltip: 'Delete',
                 ),
               ],

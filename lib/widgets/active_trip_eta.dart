@@ -26,6 +26,7 @@ class ActiveTripEta extends StatefulWidget {
 
 class _ActiveTripEtaState extends State<ActiveTripEta> {
   late final Timer _timer;
+  Timer? _gpsExpiryTimer;
   Map<String, dynamic>? _estimate;
   bool _fetching = false;
   bool _failed = false;
@@ -41,6 +42,7 @@ class _ActiveTripEtaState extends State<ActiveTripEta> {
   @override
   void dispose() {
     _timer.cancel();
+    _gpsExpiryTimer?.cancel();
     super.dispose();
   }
 
@@ -54,6 +56,18 @@ class _ActiveTripEtaState extends State<ActiveTripEta> {
           _estimate = estimate;
           _failed = false;
         });
+        _gpsExpiryTimer?.cancel();
+        final recorded = DateTime.tryParse('${estimate['gps_recorded_at']}');
+        if (estimate['status'] == 'available' && recorded != null) {
+          final remaining = recorded
+              .add(const Duration(seconds: 60, milliseconds: 1))
+              .difference(DateTime.now());
+          if (remaining > Duration.zero) {
+            _gpsExpiryTimer = Timer(remaining, () {
+              if (mounted) setState(() {});
+            });
+          }
+        }
       }
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -100,8 +114,37 @@ class _ActiveTripEtaState extends State<ActiveTripEta> {
     final recorded = DateTime.tryParse('${_estimate?['gps_recorded_at']}');
     final speed = _estimate?['speed_kph'] as num?;
     final latest = widget.location.recordedAt;
-    final fresh = widget.location.isRecent;
+    final recovered = widget.location.isRecovered;
     final now = DateTime.now();
+    final fresh = widget.location.isRecentAt(now);
+    final basisId = _estimate?['gps_location_id'];
+    final validBasis =
+        basisId is int &&
+        basisId > 0 &&
+        _estimate?['gps_vehicle_id'] == widget.location.vehicleId &&
+        _estimate?['gps_upload_source'] == 'live_lte' &&
+        widget.location.uploadSource == 'live_lte';
+    final sameCapture = recorded?.isAtSameMomentAs(latest) == true;
+    final matchesFix = validBasis && basisId == widget.location.id && sameCapture;
+    final earlierFix =
+        validBasis &&
+        basisId != widget.location.id &&
+        recorded != null &&
+        (recorded.isBefore(latest) || (sameCapture && basisId < widget.location.id));
+    final basisAge = recorded == null ? null : now.difference(recorded);
+    final basisFresh =
+        basisAge != null &&
+        basisAge >= const Duration(seconds: -5) &&
+        basisAge <= const Duration(seconds: 60);
+    final usableFix = matchesFix || earlierFix;
+    final showLiveEta =
+        !_failed &&
+        status == 'available' &&
+        usableFix &&
+        fresh &&
+        basisFresh &&
+        arrival != null &&
+        arrival.isAfter(now);
     String pht(DateTime time) {
       final local = time.toUtc().add(const Duration(hours: 8));
       return '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(local))} PHT';
@@ -114,13 +157,16 @@ class _ActiveTripEtaState extends State<ActiveTripEta> {
         'ETA will appear while the vehicle is on its outbound trip.',
       'routing_unconfigured' =>
         'ETA is unavailable until road routing is configured.',
-      'gps_missing' ||
-      'gps_stale' => 'ETA unavailable. Waiting for a recent GPS reading.',
+      'gps_missing' => 'ETA unavailable. Waiting for a GPS reading.',
+      'gps_stale' => 'ETA unavailable. The GPS reading is stale.',
+      'gps_not_live' => 'ETA unavailable. Waiting for a live GPS reading.',
       'routing_unavailable' => 'No road estimate available right now.',
-      'available' when arrival != null && fresh && arrival.isAfter(now) =>
+      'available' when showLiveEta =>
         'Estimated arrival ${pht(arrival)} · ${(arrival.difference(now).inSeconds / 60).ceil()} min left',
-      'available' when arrival != null && !fresh =>
-        'Last estimate ${pht(arrival)} · GPS outdated',
+      'available' when usableFix && (!fresh || !basisFresh) =>
+        'ETA unavailable. The GPS reading is stale.',
+      'available' when !usableFix =>
+        'Waiting for an ETA from a verified live GPS fix.',
       'available' => 'Waiting for an updated estimate.',
       _ => 'Calculating ETA…',
     };
@@ -156,11 +202,13 @@ class _ActiveTripEtaState extends State<ActiveTripEta> {
               TextButton(onPressed: _refresh, child: const Text('Retry ETA')),
             Text(
               (widget.trackingStatus ??
-                      'Last GPS update: ${pht(latest)}${!fresh ? ' · outdated' : ''}') +
-                  (recorded == null
-                      ? ''
-                      : '\nEstimate based on GPS at ${pht(recorded)}'
-                            '${speed == null ? '' : ' · ${speed.toStringAsFixed(1)} km/h'}'),
+                      'GPS captured: ${pht(latest)}'
+                          '${recovered ? ' · recovered' : (!fresh ? ' · outdated' : '')}') +
+                  (showLiveEta && recorded != null
+                      ? '\nEstimate based on ${earlierFix ? 'earlier live GPS' : 'GPS'} '
+                            'at ${pht(recorded)}'
+                            '${speed == null ? '' : ' · ${speed.toStringAsFixed(1)} km/h'}'
+                      : ''),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],

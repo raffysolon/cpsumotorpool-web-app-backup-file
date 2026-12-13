@@ -242,7 +242,13 @@ void main() {
       } else {
         expect(
           tooltip.message,
-          'Vehicle: Hiace (ABC 1234)\nDriver: Assigned Driver',
+          startsWith('Vehicle: Hiace (ABC 1234)\nDriver: Assigned Driver'),
+        );
+        expect(
+          tooltip.message,
+          state == 'stale'
+              ? contains('Last known location:')
+              : isNot(contains('Last known location:')),
         );
       }
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);

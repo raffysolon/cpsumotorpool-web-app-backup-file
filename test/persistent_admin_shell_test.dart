@@ -96,7 +96,10 @@ void main() {
         expect(await AuthService.getRole(), isNull);
         expect(navigator.currentState!.canPop(), isFalse);
         expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() => GoogleFonts.pendingFonts());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
       },
       () => MockClient(
         (_) async => http.Response('{"data":[],"unread_count":0}', 200),
@@ -187,7 +190,10 @@ void main() {
       expect(find.text('Login content'), findsOneWidget);
       expect(sidebar, findsNothing);
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() => GoogleFonts.pendingFonts());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
       navigation.dispose();
     });
   }

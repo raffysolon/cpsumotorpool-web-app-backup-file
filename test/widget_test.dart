@@ -89,7 +89,10 @@ void main() {
     expect(find.byType(LoginPage), findsOneWidget);
     expect(find.byType(ActiveVehiclesMap), findsNothing);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() => GoogleFonts.pendingFonts());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
   testWidgets('web driver login opens the dashboard directly', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -116,7 +119,10 @@ void main() {
         expect(find.text('Unlock offline trips'), findsNothing);
         AppNotification.dismiss();
         expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() => GoogleFonts.pendingFonts());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
       },
       () => MockClient((request) async {
         if (request.url.path.endsWith('/login')) {
@@ -182,7 +188,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(LoginPage), findsOneWidget);
           AppNotification.dismiss();
-          await tester.pumpWidget(const SizedBox());
+          await tester.runAsync(() => GoogleFonts.pendingFonts());
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
         },
         () => MockClient((request) async {
           if (request.url.path.endsWith('/user')) {

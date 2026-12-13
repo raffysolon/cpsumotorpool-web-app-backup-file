@@ -11,6 +11,16 @@ import '../../../widgets/admin_layout.dart';
 import '../../../widgets/app_shell.dart';
 import '../../../widgets/hybrid_sync_details.dart';
 
+String? _vehicleLabel(Object? metadata, Object? id) {
+  if (id == null) return null;
+  final vehicle = apiRow(metadata);
+  final name = [
+    vehicle['name'],
+    vehicle['plate_no'],
+  ].whereType<String>().where((value) => value.trim().isNotEmpty).join(' · ');
+  return name.isEmpty ? '#$id' : name;
+}
+
 class SyncLogs extends StatefulWidget {
   const SyncLogs({super.key, this.loadLogs});
   final Future<ApiRow> Function(int page)? loadLogs;
@@ -37,7 +47,7 @@ class _SyncLogsState extends State<SyncLogs>
   int _lastPage = 1;
   int _version = 0;
   List<ApiRow> _rows = [];
-  Future<List<ApiRow>>? _uploads;
+  Future<GpsUploadSummaries>? _uploads;
 
   @override
   void initState() {
@@ -137,68 +147,95 @@ class _SyncLogsState extends State<SyncLogs>
     }
   }
 
-  Future<List<ApiRow>> _loadUploads() async {
+  Future<GpsUploadSummaries> _loadUploads() async {
     _loadingUploads = true;
     try {
-      final results = await Future.wait([
-        GpsSyncService.getLogs(1, summary: true),
-        GpsSyncService.getLogs(
-          1,
-          summary: true,
-          uploadSource: 'recovered_lora',
-        ),
-      ]);
-      final rows = {
-        for (final result in results.reversed)
-          for (final row in apiRows(result['data']))
-            if (row['id'] != null) row['id']: row,
-      }.values.toList();
-      rows.addAll(
-        apiRows(
-          results.first['data'],
-        ).where((row) => row['id'] == null && row['transfer'] is Map),
-      );
-      return rows;
+      return await GpsSyncService.getUploadSummaries();
     } finally {
       _loadingUploads = false;
     }
   }
 
-  Widget _savedUploads(AsyncSnapshot<List<ApiRow>> snapshot) {
+  void _openGpsReceipts({ApiRow? row}) {
+    final device = apiRow(row?['device']);
+    showDialog<void>(
+      context: context,
+      builder: (_) => _GpsReceiptsDialog(
+        deviceRegistryId: int.tryParse(
+          '${row?['device_registry_id'] ?? device['id']}',
+        ),
+        vehicleId: int.tryParse('${row?['vehicle_id']}'),
+      ),
+    );
+  }
+
+  String _uploadLabel(ApiRow row) {
+    final current = _vehicleLabel(row['vehicle'], row['current_vehicle_id']);
+    if (current != null) return 'Current vehicle: $current';
+    final stored = _vehicleLabel(row['recorded_vehicle'], row['vehicle_id']);
+    if (stored != null) return 'Stored vehicle: $stored';
+
+    final device = apiRow(row['device']);
+    if (device['device_id'] case final id?) return 'Device $id';
+    final registryId = row['device_registry_id'] ?? device['id'];
+    return registryId == null ? 'GPS upload' : 'Device registry #$registryId';
+  }
+
+  Widget _savedUploads(AsyncSnapshot<GpsUploadSummaries> snapshot) {
     if (_uploads == null) return const Text('No matching GPS uploads.');
+    if (snapshot.connectionState != ConnectionState.done) {
+      return const LinearProgressIndicator();
+    }
+    if (snapshot.error is GpsAccessException) {
+      return const Text('GPS access denied. Please log in again.');
+    }
     if (snapshot.hasError) {
       return const Text('Saved GPS uploads could not be loaded.');
     }
-    if (!snapshot.hasData) return const LinearProgressIndicator();
+    final result = snapshot.requireData;
     final search = _search.text.trim().toLowerCase();
-    final rows = snapshot.requireData.where((row) {
-      final vehicle = apiRow(row['vehicle']);
+    final rows = result.rows.where((row) {
+      final vehicle = apiRow(row['recorded_vehicle']);
+      final device = apiRow(row['device']);
       return [
+        _uploadLabel(row),
         vehicle['name'],
         vehicle['plate_no'],
+        row['vehicle_id'],
+        row['current_vehicle_id'],
+        device['device_id'],
+        row['device_registry_id'],
         row['driver_name'],
       ].any((value) => '${value ?? ''}'.toLowerCase().contains(search));
     }).toList();
-    if (rows.isEmpty) return const Text('No matching GPS uploads.');
     return Column(
       children: [
+        if (result.failedSummaries > 0) ...[
+          Text(
+            result.failedSummaries == 2
+                ? 'Saved GPS upload summaries could not be loaded.'
+                : 'Some GPS upload summaries could not be loaded.',
+          ),
+          TextButton(
+            onPressed: () => _openGpsReceipts(),
+            child: const Text('Browse GPS receipts'),
+          ),
+        ],
+        if (rows.isEmpty && result.failedSummaries < 2)
+          const Text('No matching GPS uploads.'),
         for (final row in rows)
           Card(
             child: ListTile(
-              title: Text(
-                [
-                  syncValue(
-                    apiRow(row['vehicle'])['name'],
-                    'Unassigned vehicle',
-                  ),
-                  if (apiRow(row['vehicle'])['plate_no'] case final plate?)
-                    '$plate',
-                ].join(' · '),
+              title: Text(_uploadLabel(row)),
+              trailing: IconButton(
+                tooltip: 'View GPS receipts',
+                icon: const Icon(Icons.receipt_long_outlined),
+                onPressed: () => _openGpsReceipts(row: row),
               ),
               subtitle: Text(
                 [
-                  'Campus: ${syncValue(row['campus_name'], 'Unassigned')}',
-                  'Driver: ${syncValue(row['driver_name'], 'Unassigned')}',
+                  'Campus: ${syncValue(row['campus_name'])}',
+                  'Driver: ${syncValue(row['driver_name'])}',
                   'Last upload: ${formatPhilippineTimestamp((row['received_at'] ?? row['created_at'])?.toString(), naiveTimestampIsUtc: true) ?? 'Unavailable'}',
                   switch (row['upload_source']) {
                     'recovered_lora' => 'Recovered via LoRa',
@@ -284,9 +321,16 @@ class _SyncLogsState extends State<SyncLogs>
                 child: TextField(
                   controller: _search,
                   maxLength: 100,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Search vehicle, plate or driver',
                     counterText: '',
+                    suffixIcon: _selectedTab == 1
+                        ? const Tooltip(
+                            message: 'Searches the GPS upload summary by '
+                                'current or stored vehicle, device, or driver.',
+                            child: Icon(Icons.info_outline),
+                          )
+                        : null,
                   ),
                   onChanged: (_) {
                     _debounce?.cancel();
@@ -326,7 +370,7 @@ class _SyncLogsState extends State<SyncLogs>
           ),
           const SizedBox(height: 12),
           Expanded(
-            child: FutureBuilder<List<ApiRow>>(
+            child: FutureBuilder<GpsUploadSummaries>(
               future: _uploads,
               builder: (context, snapshot) => TabBarView(
                 controller: _tabs,
@@ -407,6 +451,138 @@ class _SyncLogsState extends State<SyncLogs>
           onChange: _loading ? null : (page) => _change(page: page),
         ),
       ],
+    ),
+  );
+}
+
+class _GpsReceiptsDialog extends StatefulWidget {
+  const _GpsReceiptsDialog({this.deviceRegistryId, this.vehicleId});
+
+  final int? deviceRegistryId;
+  final int? vehicleId;
+
+  @override
+  State<_GpsReceiptsDialog> createState() => _GpsReceiptsDialogState();
+}
+
+class _GpsReceiptsDialogState extends State<_GpsReceiptsDialog> {
+  int _page = 1;
+  late Future<ApiRow> _receipts = _loadPage(_page);
+
+  Future<ApiRow> _loadPage(int page) => GpsSyncService.getLogs(
+    page,
+    deviceRegistryId: widget.deviceRegistryId,
+    vehicleId: widget.deviceRegistryId == null ? widget.vehicleId : null,
+  );
+
+  void _changePage(int page) => setState(() {
+    _page = page;
+    _receipts = _loadPage(page);
+  });
+
+  Widget _receipt(ApiRow row) {
+    final device = apiRow(row['device']);
+    final registryId = row['device_registry_id'] ?? device['id'];
+    final storedId = row['vehicle_id'];
+    final currentId = row['current_vehicle_id'];
+    final stored = _vehicleLabel(row['recorded_vehicle'], storedId);
+    final current = _vehicleLabel(row['vehicle'], currentId);
+    final differentAssignment =
+        storedId != null && currentId != null && '$storedId' != '$currentId';
+    return ListTile(
+      title: SelectableText(
+        'Record ID: ${syncValue(row['record_id'], 'Not recorded')}',
+      ),
+      subtitle: Text(
+        [
+          'GPS captured: ${syncTime(row['captured_at'] ?? row['recorded_at'])}',
+          'Server received: ${syncTime(row['received_at'])}',
+          'Upload source: ${syncSource(row['upload_source'])}',
+          if (device['device_id'] != null || registryId != null)
+            'Device: ${syncValue(device['device_id'], 'Registry #$registryId')}',
+          'Stored vehicle: ${stored ?? 'Not recorded'}',
+          if (current != null && (differentAssignment || storedId == null))
+            'Current assignment: $current'
+                '${differentAssignment ? ' (differs from stored vehicle)' : ''}',
+        ].join('\n'),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    child: SizedBox(
+      width: 640,
+      height: 570,
+      child: Column(
+        children: [
+          ListTile(
+            title: const Text('GPS receipts'),
+            subtitle: widget.deviceRegistryId != null
+                ? const Text('Filtered by tracker, across stored vehicles.')
+                : widget.vehicleId != null
+                ? Text(
+                    'Vehicle #${widget.vehicleId} filter uses current tracker '
+                    'assignments. Receipts without a tracker use the stored vehicle.',
+                  )
+                : null,
+            trailing: IconButton(
+              tooltip: 'Close',
+              icon: const Icon(Icons.close),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder<ApiRow>(
+              future: _receipts,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          snapshot.error is GpsAccessException
+                              ? 'GPS access denied. Please log in again.'
+                              : 'GPS receipts could not be loaded.',
+                        ),
+                        TextButton(
+                          onPressed: () => _changePage(_page),
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final data = snapshot.requireData;
+                final rows = apiRows(data['data']);
+                return Column(
+                  children: [
+                    Expanded(
+                      child: rows.isEmpty
+                          ? const Center(child: Text('No GPS receipts found.'))
+                          : ListView.builder(
+                              key: ValueKey(_page),
+                              itemCount: rows.length,
+                              itemBuilder: (context, index) =>
+                                  _receipt(rows[index]),
+                            ),
+                    ),
+                    SyncPagination(
+                      page: _page,
+                      lastPage: int.tryParse('${data['last_page']}') ?? 1,
+                      onChange: _changePage,
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }

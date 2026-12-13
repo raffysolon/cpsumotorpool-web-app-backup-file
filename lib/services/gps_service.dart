@@ -64,6 +64,8 @@ class GpsLocation {
     required this.latitude,
     required this.longitude,
     required this.recordedAt,
+    this.receivedAt,
+    this.uploadSource,
     this.satellites,
     this.tripContextAvailable = false,
     this.trip,
@@ -78,6 +80,8 @@ class GpsLocation {
   final double longitude;
   final int? satellites;
   final DateTime recordedAt;
+  final DateTime? receivedAt;
+  final String? uploadSource;
   final bool tripContextAvailable;
   final GpsTrip? trip;
   final VehicleMovementStatus? movementStatusOverride;
@@ -92,6 +96,15 @@ class GpsLocation {
           movementStatus == VehicleMovementStatus.approvedPreTrip);
 
   bool get isUnscheduled => tripContextAvailable && trip == null;
+
+  bool get isRecovered =>
+      uploadSource == 'recovered_lora' || uploadSource == 'recovered_lte';
+
+  bool get isFreshForLiveTracking => !isRecovered && isRecent;
+
+  bool precedes(GpsLocation other) =>
+      recordedAt.isBefore(other.recordedAt) ||
+      (recordedAt.isAtSameMomentAs(other.recordedAt) && id < other.id);
 
   LatLng get position => LatLng(latitude, longitude);
 
@@ -129,6 +142,8 @@ class GpsLocation {
       recordedAt:
           _parseUtcTimestamp(json['recorded_at']) ??
           (throw const FormatException('Invalid GPS recording time.')),
+      receivedAt: _parseUtcTimestamp(json['received_at']),
+      uploadSource: json['upload_source']?.toString(),
       movementStatusOverride: json['movement_status'] == null
           ? null
           : VehicleMovementStatus.fromApi(json['movement_status'], null),
@@ -501,12 +516,14 @@ class GpsService {
         throw const FormatException('GPS response belongs to another vehicle.');
       }
 
-      // Save the latest successful GPS response.
-      _cachedLocations[vehicleId] = location;
-
+      // Use capture order, with the same ID tie-breaker as the API.
+      final previous = _cachedLocations[vehicleId];
+      final latest = previous != null && location.precedes(previous)
+          ? previous
+          : location;
+      _cachedLocations[vehicleId] = latest;
       _lastLocationRefresh[vehicleId] = DateTime.now();
-
-      return location;
+      return latest;
     }
 
     // Only the controller's explicit no-location response means empty data.

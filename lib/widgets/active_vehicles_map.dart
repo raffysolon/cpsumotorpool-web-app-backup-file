@@ -305,10 +305,26 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
     final heartbeatTime = heartbeat == null
         ? 'No heartbeat recorded'
         : _formatRecordedAt(heartbeat);
-    final gpsTime = _formatRecordedAt(location.recordedAt);
-    return 'Last heartbeat: $heartbeatTime · ${vehicle.availabilityStatus.label}\n'
-        'Last GPS update: $gpsTime'
-        '${location.isRecent && vehicle.availabilityStatus != TrackerAvailability.unreachable ? '' : ' · Last known location'}';
+    return [
+      'Last heartbeat: $heartbeatTime · ${vehicle.availabilityStatus.label}',
+      ..._gpsStatusLines(vehicle, location),
+    ].join('\n');
+  }
+
+  List<String> _gpsStatusLines(TrackedVehicle vehicle, GpsLocation location) {
+    final lastKnown =
+        !location.isFreshForLiveTracking ||
+        vehicle.availabilityStatus == TrackerAvailability.unreachable;
+    return [
+      '${lastKnown ? 'Last known location' : 'GPS captured'}: '
+          '${_formatRecordedAt(location.recordedAt)}',
+      if (location.receivedAt case final received?)
+        'Server received: ${_formatRecordedAt(received)}',
+      if (location.isRecovered)
+        location.uploadSource == 'recovered_lora'
+            ? 'Recovered via LoRa'
+            : 'Recovered via LTE',
+    ];
   }
 
   @override
@@ -390,8 +406,9 @@ class _ActiveVehiclesMapState extends State<ActiveVehiclesMap>
                           'Origin: ${trip.origin ?? 'Unavailable'}',
                           'Destination: ${trip.movementDestination ?? trip.destination ?? 'Unavailable'}',
                         ],
-                        if (item.trackerUnreachable)
-                          'Last known location: ${_formatRecordedAt(item.location.recordedAt)}',
+                        if (item.trackerUnreachable ||
+                            !item.location.isFreshForLiveTracking)
+                          ..._gpsStatusLines(item.vehicle, item.location),
                       ].join('\n'),
                       child: GestureDetector(
                         onTap: widget.interactive && _routePath(item) != null

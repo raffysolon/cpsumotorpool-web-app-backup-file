@@ -12,6 +12,7 @@ import 'package:cpsumotorpooladmin/widgets/app_shell.dart';
 import 'package:cpsumotorpooladmin/widgets/driver_trip_details.dart';
 import 'package:cpsumotorpooladmin/widgets/notification_dialog.dart';
 import 'package:cpsumotorpooladmin/widgets/skeleton_widgets_web.dart';
+import 'package:cpsumotorpooladmin/widgets/tracker_start_confirmation.dart';
 
 import 'History.dart';
 import 'MyTrips.dart';
@@ -790,6 +791,14 @@ class _DriverDashboardState extends State<DriverDashboard>
     if (tripId == null) return;
     final actionLabel = _activeActionLabel(_activeTrip!);
     if (actionLabel == null) return;
+    if (actionLabel == 'Start Trip' || actionLabel == 'Start Return Trip') {
+      await confirmTrackerBeforeStart(
+        context,
+        isReturn: actionLabel == 'Start Return Trip',
+        start: () => _submitTripAction(tripId, actionLabel),
+      );
+      return;
+    }
 
     final shouldEnd = await showDialog<bool>(
       context: context,
@@ -803,12 +812,8 @@ class _DriverDashboardState extends State<DriverDashboard>
             actionLabel,
             style: const TextStyle(color: _ink, fontWeight: FontWeight.w800),
           ),
-          content: Text(
-            actionLabel == 'Start Trip'
-                ? 'The system will record the departure time automatically.'
-                : actionLabel == 'Start Return Trip'
-                ? 'The system will record the return departure time automatically.'
-                : 'The system will record the current arrival time automatically.',
+          content: const Text(
+            'The system will record the current arrival time automatically.',
           ),
           actions: [
             TextButton(
@@ -828,11 +833,18 @@ class _DriverDashboardState extends State<DriverDashboard>
       },
     );
 
-    if (shouldEnd != true || !mounted) return;
+    if (shouldEnd == true && mounted) {
+      await _submitTripAction(tripId, actionLabel);
+    }
+  }
+
+  Future<void> _submitTripAction(int tripId, String actionLabel) async {
     final currentTrip = _activeTrip;
     if (currentTrip == null ||
         int.tryParse('${currentTrip['id']}') != tripId ||
-        _activeActionLabel(currentTrip) != actionLabel) {
+        _activeActionLabel(currentTrip) != actionLabel ||
+        (actionLabel == 'Start Trip' &&
+            !DriverTripLifecycle.canStart(currentTrip))) {
       return;
     }
 
