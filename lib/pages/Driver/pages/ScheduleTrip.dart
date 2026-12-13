@@ -5,6 +5,7 @@ import 'package:cpsumotorpooladmin/services/pdf_opener.dart';
 import 'package:cpsumotorpooladmin/services/trip_service.dart';
 import 'package:cpsumotorpooladmin/utils/driver_trip_lifecycle.dart';
 import 'package:cpsumotorpooladmin/widgets/app_shell.dart';
+import 'package:cpsumotorpooladmin/widgets/tracker_start_confirmation.dart';
 
 // === Scheduled trips page: approved trips that have not started ===
 class ScheduleTripPage extends StatefulWidget {
@@ -584,7 +585,13 @@ class _ScheduleTripPageState extends State<ScheduleTripPage>
     );
   }
 
-  Future<void> _startTrip(String tripId) async {
+  Future<void> _startTrip(String tripId) => confirmTrackerBeforeStart(
+    context,
+    start: () => _submitStart(tripId),
+  );
+
+  Future<void> _submitStart(String tripId) async {
+    if (!_trips.any((trip) => trip.id == tripId && trip.canStart)) return;
     try {
       await TripService.startTrip(int.tryParse(tripId) ?? 0);
       if (!mounted) return;

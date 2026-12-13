@@ -31,6 +31,7 @@ void main() {
                   latitude: 10.1,
                   longitude: 123.2,
                   recordedAt: now,
+                  uploadSource: 'live_lte',
                   trip: GpsTrip(
                     id: 42,
                     status: 'active',
@@ -63,6 +64,9 @@ void main() {
                   .add(const Duration(minutes: 15))
                   .toIso8601String(),
               'gps_recorded_at': now.toIso8601String(),
+              'gps_location_id': 1,
+              'gps_vehicle_id': 1,
+              'gps_upload_source': 'live_lte',
             },
           }),
           200,

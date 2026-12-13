@@ -189,7 +189,10 @@ void main() {
           expect(find.text('Unassigned'), findsOneWidget);
           expect(assignmentReads, 1);
           expect(tester.takeException(), isNull);
-          await tester.pumpWidget(const SizedBox());
+          await tester.runAsync(() => GoogleFonts.pendingFonts());
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
         },
         () => MockClient((request) async {
           if (request.url.path.endsWith('/coordinator-assignments')) {
@@ -220,7 +223,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Unavailable'), findsNWidgets(3));
         expect(find.text('Unassigned'), findsNothing);
-        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() => GoogleFonts.pendingFonts());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
       },
       () => MockClient((request) async {
         if (request.url.path.endsWith('/coordinator-assignments')) {
@@ -283,7 +289,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Unassigned'), findsNWidgets(3));
           expect(readCount, 4);
-          await tester.pumpWidget(const SizedBox());
+          await tester.runAsync(() => GoogleFonts.pendingFonts());
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
         },
         () => MockClient((request) async {
           if (!request.url.path.contains('/coordinator-assignments'))
@@ -340,7 +349,10 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() => GoogleFonts.pendingFonts());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
       },
       () => MockClient((request) async {
         return request.url.path.endsWith('/coordinator-assignments')

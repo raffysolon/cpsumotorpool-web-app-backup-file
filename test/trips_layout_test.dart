@@ -155,8 +155,10 @@ void main() {
                 image.dispose();
               });
             }
+            await tester.runAsync(() => GoogleFonts.pendingFonts());
+            await tester.pumpAndSettle();
             await tester.pumpWidget(const SizedBox.shrink());
-            await tester.pump();
+            await tester.pumpAndSettle();
           },
           () => MockClient((request) async {
             expect(request.method, 'GET');

@@ -51,7 +51,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('No synchronization sessions found.'), findsNothing);
         expect(find.byType(DropdownButtonFormField<String>), findsNothing);
-        expect(find.text('Campus Van · TEST-1'), findsOneWidget);
+        expect(find.text('Current vehicle: Campus Van · TEST-1'), findsOneWidget);
         expect(find.textContaining('Recovered via LoRa'), findsOneWidget);
         expect(find.textContaining('Receiving data'), findsOneWidget);
         expect(find.textContaining('Assigned Driver'), findsOneWidget);
@@ -59,7 +59,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('LTE + LoRa'), findsOneWidget);
         expect(find.text('No synchronization sessions found.'), findsOneWidget);
-        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() => GoogleFonts.pendingFonts());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
       },
       () => MockClient((request) async {
         final endpoint = request.url.pathSegments.last;
@@ -123,6 +126,46 @@ void main() {
       );
     },
   );
+  test('primary receipt page survives unavailable or malformed metadata', () async {
+    await http.runWithClient(
+      () async {
+        final page = await GpsSyncService.getLogs(
+          2,
+          deviceRegistryId: 9,
+          uploadSource: 'recovered_lora',
+        );
+        expect(page['last_page'], 3);
+        final row = (page['data'] as List).single as Map;
+        expect(row['id'], 42);
+        expect(row['device_registry_id'], 9);
+        expect(row['vehicle_id'], 4);
+        expect(row['upload_source'], 'recovered_lora');
+        expect(row['current_vehicle_id'], isNull);
+        expect(row['recorded_vehicle'], isNull);
+      },
+      () => MockClient((request) async {
+        switch (request.url.pathSegments.last) {
+          case 'sync-logs':
+            expect(request.url.queryParameters['page'], '2');
+            expect(request.url.queryParameters['device_registry_id'], '9');
+            expect(request.url.queryParameters['upload_source'], 'recovered_lora');
+            return http.Response(
+              '{"data":[{"id":42,"device_registry_id":9,"vehicle_id":4,"upload_source":"recovered_lora"}],"last_page":3}',
+              200,
+            );
+          case 'coordinator-assignments':
+            return http.Response('not json', 200);
+          case 'vehicles':
+            return http.Response('', 503);
+          case 'devices':
+            return http.Response('', 403);
+          default:
+            fail('Unexpected request: ${request.url.path}');
+        }
+      }),
+    );
+  });
+
   test('sync supports wrapped assignments and nested vehicle IDs', () async {
     await http.runWithClient(
       () async {
@@ -324,7 +367,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Hardware reported'), findsOneWidget);
           expect(find.text('Server verified'), findsOneWidget);
-          await tester.pumpWidget(const SizedBox());
+          await tester.runAsync(() => GoogleFonts.pendingFonts());
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
         },
         () => MockClient((request) async {
           final path = request.url.path;
@@ -397,7 +443,10 @@ void main() {
           expect(submissions[0], submissions[1]);
           expect(submissions[1]['decision'], 'keep_pending');
           expect(find.text('Review GPS conflict'), findsNothing);
-          await tester.pumpWidget(const SizedBox());
+          await tester.runAsync(() => GoogleFonts.pendingFonts());
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
         },
         () => MockClient((request) async {
           if (request.method == 'POST') {
@@ -440,7 +489,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('No synchronization sessions found.'), findsOneWidget);
         expect(find.byType(DataTable), findsNothing);
-        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() => GoogleFonts.pendingFonts());
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
       },
       () => MockClient(
         (request) async => http.Response(

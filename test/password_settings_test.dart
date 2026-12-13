@@ -126,7 +126,10 @@ void main() {
             expect(find.byIcon(Icons.check_circle_outline_rounded), findsOneWidget);
             expect(tester.takeException(), isNull);
             AppNotification.dismiss();
-            await tester.pumpWidget(const SizedBox());
+            await tester.runAsync(() => GoogleFonts.pendingFonts());
+            await tester.pumpAndSettle();
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpAndSettle();
           },
           () => MockClient((request) async {
             if (request.url.path.endsWith('/change-password')) {
